@@ -1,7 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const g = require('../minigame/utils/game');
-const initial = (id = 'classic') => ({ version: 1, game: g.createGame(id, '0123'), stats: g.emptyStats() });
+const initial = (id = 'classic') => ({ ...g.newState(), game: g.createGame(id, '0123') });
+const misses = require('../minigame/utils/inference').codes.slice(1, 13);
 
 test('答案生成、前导零和输入校验', () => {
   for (let i = 0; i < 1000; i++) assert.ok(g.validGuess(g.generateAnswer()));
@@ -10,7 +11,7 @@ test('答案生成、前导零和输入校验', () => {
   assert.ok(g.validGuess('0123'));
 });
 test('A/B 判定', () => {
-  for (const [guess, a, b] of [['0123', 4, 0], ['0214', 1, 2], ['3210', 0, 4], ['4567', 0, 0]]) assert.deepEqual(g.score('0123', guess), { a, b });
+  for (const [guess, a, b] of [['0123', 4, 0], ['0214', 1, 2], ['3210', 0, 4], ['4567', 0, 0], ['0124', 3, 0]]) assert.deepEqual(g.score('0123', guess), { a, b });
 });
 test('各难度限制、无效输入和输局统计', () => {
   for (const { id, limit } of g.DIFFICULTIES) {
@@ -18,7 +19,7 @@ test('各难度限制、无效输入和输局统计', () => {
     assert.ok(g.applyGuess(state, '1111').error);
     assert.equal(state.game.guesses.length, 0);
     for (let i = 0; i < limit; i++) {
-      state = g.applyGuess(state, '4567').state;
+      state = g.applyGuess(state, misses[i]).state;
       assert.equal(state.game.status, i === limit - 1 ? 'lost' : 'playing');
     }
     assert.deepEqual(state.stats[id], { completed: 1, wins: 0, best: null });
@@ -29,7 +30,7 @@ test('各难度限制、无效输入和输局统计', () => {
 test('最后一次猜中、战绩去重、最佳成绩和放弃重开', () => {
   for (const { id, limit } of g.DIFFICULTIES) {
     let state = initial(id);
-    for (let i = 1; i < limit; i++) state = g.applyGuess(state, '4567').state;
+    for (let i = 1; i < limit; i++) state = g.applyGuess(state, misses[i]).state;
     state = g.applyGuess(state, '0123').state;
     assert.equal(state.game.status, 'won');
     assert.deepEqual(state.stats[id], { completed: 1, wins: 1, best: limit });
@@ -66,9 +67,41 @@ test('本机存储恢复、损坏重置和失败提示', () => {
     assert.deepEqual(storage.load(), state);
     saved = { broken: true };
     assert.ok(g.validState(storage.load()));
-    assert.equal(messages.pop(), '本机数据异常，已重置');
+    assert.equal(messages.pop(), '本机数据异常，已恢复可用部分');
     wx.setStorageSync = () => { throw new Error('full'); };
     assert.equal(storage.save(state), false);
     assert.equal(messages.pop(), '保存失败，请检查存储空间');
+  } finally { delete global.wx; }
+});
+
+test('legacy repeated rounds, isolated corruption, read failure and newer versions', () => {
+  const storage = require('../minigame/utils/storage');
+  const old = initial();
+  delete old.game.draft;
+  delete old.game.notes;
+  old.game.guesses = Array(2).fill({ guess: '0214', a: 1, b: 2 });
+  old.stats.easy = { completed: 21, wins: 8, best: 3 };
+  const legacy = { version: 1, game: old.game, stats: old.stats };
+  let writes = 0;
+  global.wx = { getStorageSync: () => legacy, setStorageSync: () => writes++, showToast() {} };
+  try {
+    const s = storage.load();
+    assert.equal(s.game.guesses.length, 2);
+    assert.deepEqual(s.game.notes, {});
+    assert.equal(s.game.draft, '');
+    assert.equal(s.assistEnabled, true);
+    assert.ok(g.submit(s.game, '0214').error);
+    old.stats.hard = null;
+    old.game.notes = { 1: 1, 3: 4 };
+    old.game.draft = '00';
+    assert.deepEqual(storage.load().game.notes, { 1: 1 });
+    assert.equal(storage.load().game.draft, '');
+    old.game.answer = '9999';
+    assert.deepEqual(storage.load().stats.easy, old.stats.easy);
+    legacy.version = 3;
+    storage.save(storage.load());
+    wx.getStorageSync = () => { throw Error('unavailable'); };
+    storage.save(storage.load());
+    assert.equal(writes, 0);
   } finally { delete global.wx; }
 });

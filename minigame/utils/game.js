@@ -31,16 +31,19 @@ function createGame(difficulty = 'classic', answer = generateAnswer()) {
   if (!DIFFICULTIES.some(item => item.id === difficulty) || !validGuess(answer)) {
     throw new Error('无效的对局设置');
   }
-  return { difficulty, answer, guesses: [], status: 'playing' };
+  return { difficulty, answer, guesses: [], status: 'playing', notes: {}, draft: '' };
 }
+
+const REPEATED = '这组数字已猜过，请尝试其他组合。';
 
 function submit(game, guess) {
   if (game.status !== 'playing') return { error: '本局已结束，请再来一局' };
   if (!validGuess(guess)) return { error: '请输入 4 个不重复的数字' };
+  if (game.guesses.some(row => row.guess === guess)) return { error: REPEATED };
   const result = score(game.answer, guess);
   const guesses = game.guesses.concat({ guess, ...result });
   const limit = DIFFICULTIES.find(item => item.id === game.difficulty).limit;
-  return { game: { ...game, guesses, status: result.a === 4 ? 'won' : guesses.length >= limit ? 'lost' : 'playing' } };
+  return { game: { ...game, guesses, draft: '', status: result.a === 4 ? 'won' : guesses.length >= limit ? 'lost' : 'playing' } };
 }
 
 function emptyStats() {
@@ -48,7 +51,7 @@ function emptyStats() {
 }
 
 function newState() {
-  return { version: 1, game: createGame(), stats: emptyStats() };
+  return { version: 1, game: createGame(), stats: emptyStats(), assistEnabled: true, panel: 'assist', page: 0 };
 }
 
 // The game and its statistics are saved together: an ended game cannot be counted twice.
@@ -65,32 +68,42 @@ function applyGuess(state, guess) {
     }
     stats[result.game.difficulty] = item;
   }
-  return { state: { ...state, game: result.game, stats } };
+  return { state: { ...state, game: result.game, stats, page: lastPage(result.game) } };
+}
+
+const PAGE_SIZE = 4;
+
+function lastPage(game) {
+  return Math.max(0, Math.ceil(game.guesses.length / PAGE_SIZE) - 1);
+}
+
+// v1 accepted repeated guesses. Keep their original round numbers and cost.
+function validGame(game) {
+  const mode = game && DIFFICULTIES.find(m => m.id === game.difficulty);
+  if (!mode || !validGuess(game.answer) || !Array.isArray(game.guesses) || game.guesses.length > mode.limit) return false;
+  let status = 'playing';
+  for (const row of game.guesses) {
+    if (status !== 'playing' || !row || !validGuess(row.guess)) return false;
+    const { a, b } = score(game.answer, row.guess);
+    if (row.a !== a || row.b !== b) return false;
+    if (a === 4) status = 'won';
+  }
+  if (status === 'playing' && game.guesses.length === mode.limit) status = 'lost';
+  return status === game.status;
+}
+
+function validStats(item, limit) {
+  return !!item && Number.isSafeInteger(item.completed) && Number.isSafeInteger(item.wins)
+    && item.completed >= item.wins && item.wins >= 0
+    && (item.wins === 0 ? item.best === null : Number.isInteger(item.best) && item.best >= 1 && item.best <= limit);
 }
 
 function validState(state) {
-  try {
-    if (!state || state.version !== 1 || !state.stats) return false;
-    const game = state.game;
-    if (!Array.isArray(game.guesses)) return false;
-    let replay = createGame(game.difficulty, game.answer);
-    for (const row of game.guesses) {
-      const next = submit(replay, row.guess);
-      if (next.error) return false;
-      replay = next.game;
-      const last = replay.guesses[replay.guesses.length - 1];
-      if (last.a !== row.a || last.b !== row.b) return false;
-    }
-    if (replay.status !== game.status) return false;
-    return DIFFICULTIES.every(({ id, limit }) => {
-      const item = state.stats[id];
-      return item && Number.isSafeInteger(item.completed) && Number.isSafeInteger(item.wins)
-        && item.completed >= item.wins && item.wins >= 0
-        && (item.wins === 0 ? item.best === null : Number.isInteger(item.best) && item.best >= 1 && item.best <= limit);
-    });
-  } catch (_) {
-    return false;
-  }
+  return !!state && state.version === 1 && validGame(state.game) && !!state.stats
+    && DIFFICULTIES.every(({ id, limit }) => validStats(state.stats[id], limit));
 }
 
-module.exports = { DIFFICULTIES, validGuess, generateAnswer, score, createGame, submit, emptyStats, newState, applyGuess, validState };
+module.exports = {
+  DIFFICULTIES, REPEATED, PAGE_SIZE, lastPage, validGuess, generateAnswer, score,
+  createGame, submit, emptyStats, newState, applyGuess, validGame, validStats, validState
+};

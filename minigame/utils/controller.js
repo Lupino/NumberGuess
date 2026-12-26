@@ -1,58 +1,122 @@
-const { DIFFICULTIES, createGame, applyGuess, emptyStats } = require('./game');
+const { DIFFICULTIES, REPEATED, lastPage, createGame, applyGuess, emptyStats } = require('./game');
+const { deduce } = require('./inference');
 
 class Controller {
-  constructor(storage, platform, redraw) {
+  constructor(storage, redraw) {
     this.storage = storage;
-    this.platform = platform;
     this.redraw = redraw;
     this.state = storage.load();
-    this.input = '';
     this.error = '';
-    this.screen = 'game';
-    this.offset = 0;
+    this.dialog = '';
     storage.save(this.state);
   }
-  digit(value) {
-    if (this.state.game.status !== 'playing' || this.input.length >= 4) return;
-    if (this.input.includes(value)) this.error = '数字不能重复';
-    else { this.input += value; this.error = ''; }
-    this.redraw();
-  }
-  erase() { this.input = this.input.slice(0, -1); this.error = ''; this.redraw(); }
-  submit() {
-    const result = applyGuess(this.state, this.input);
-    if (result.error) this.error = result.error;
-    else {
-      this.state = result.state;
-      this.storage.save(this.state);
-      this.input = '';
-      this.error = '';
-      this.offset = 0;
+
+  get game() { return this.state.game; }
+  get playing() { return this.game.status === 'playing'; }
+  get repeated() { return this.game.guesses.some(row => row.guess === this.game.draft); }
+  get inference() {
+    // submit replaces the history array. Draft and note edits leave it intact.
+    if (this.clues !== this.game.guesses) {
+      this.clues = this.game.guesses;
+      this.cached = deduce(this.clues);
     }
+    return this.cached;
+  }
+
+  save() {
+    this.storage.save(this.state);
     this.redraw();
   }
-  restart(difficulty = this.state.game.difficulty) {
-    if (!DIFFICULTIES.some(item => item.id === difficulty)) return;
-    const start = () => {
-      this.state = { ...this.state, game: createGame(difficulty) };
-      this.storage.save(this.state);
-      this.input = ''; this.error = ''; this.offset = 0;
-      this.redraw();
-    };
-    if (this.state.game.status === 'playing') {
-      this.platform.showModal({ title: '开始新的一局？', content: '当前进度将被清除，本局不计入战绩。', confirmText: '开始新局', success: result => { if (result.confirm) start(); } });
-    } else start();
+
+  digit(d) {
+    if (!this.playing || typeof d !== 'string' || !/^\d$/.test(d)) return;
+    if (this.game.draft.includes(d)) {
+      this.error = '数字 ' + d + ' 已输入，请选择其他数字。';
+      return this.redraw();
+    }
+    if (this.game.draft.length >= 4) return;
+    this.game.draft += d;
+    this.error = this.repeated ? REPEATED : '';
+    this.save();
   }
-  clearStats() {
-    this.platform.showModal({ title: '清空所有战绩？', content: '此操作无法撤销，当前对局会保留。', confirmText: '确认清空', success: result => {
-      if (!result.confirm) return;
-      this.state = { ...this.state, stats: emptyStats() };
-      this.storage.save(this.state);
-      this.redraw();
-    } });
+
+  erase() {
+    if (!this.playing || !this.game.draft) return;
+    this.game.draft = this.game.draft.slice(0, -1);
+    this.error = '';
+    this.save();
   }
-  rules() {
-    this.platform.showModal({ title: '怎么玩', content: '猜出 4 个不重复数字，首位可以是 0。\nA：数字和位置都正确。\nB：数字正确，但位置错误。\n例如答案 0123，猜 0214，提示 1A2B。\n简单 12 次，经典 8 次，困难 6 次。无效输入不扣次数。', showCancel: false, confirmText: '知道了' });
+
+  submit() {
+    if (!this.playing || !this.game.draft) return;
+    const result = applyGuess(this.state, this.game.draft);
+    if (result.error) {
+      this.error = result.error;
+      return this.redraw();
+    }
+    this.state = result.state;
+    this.error = '';
+    this.save();
+  }
+
+  note(d) {
+    if (!this.playing || !/^\d$/.test(d)) return;
+    const notes = this.game.notes;
+    if (notes[d] === 2) delete notes[d];
+    else notes[d] = (notes[d] || 0) + 1;
+    this.save();
+  }
+
+  clearNotes() {
+    if (!this.playing) return;
+    this.game.notes = {};
+    this.save();
+  }
+
+  toggleAssist() {
+    this.state.assistEnabled = !this.state.assistEnabled;
+    this.panel(this.state.assistEnabled ? 'assist' : 'history');
+  }
+
+  panel(name) {
+    this.state.panel = name === 'assist' && this.state.assistEnabled ? 'assist' : 'history';
+    this.save();
+  }
+
+  page(delta) {
+    this.state.page = Math.max(0, Math.min(lastPage(this.game), this.state.page + delta));
+    this.save();
+  }
+
+  show(dialog = '') {
+    this.dialog = dialog;
+    this.redraw();
+  }
+
+  restart(id = this.game.difficulty) {
+    if (!DIFFICULTIES.some(item => item.id === id)) return;
+    const g = this.game;
+    this.nextMode = id;
+    if (this.playing && (g.guesses.length || g.draft || Object.keys(g.notes).length)) {
+      return this.show('restart');
+    }
+    this.start();
+  }
+
+  start() {
+    this.state.game = createGame(this.nextMode);
+    this.state.page = 0;
+    this.error = this.dialog = '';
+    this.save();
+  }
+
+  confirm() {
+    if (this.dialog === 'restart') this.start();
+    else if (this.dialog === 'clear') {
+      this.state.stats = emptyStats();
+      this.dialog = 'stats';
+      this.save();
+    }
   }
 }
 
