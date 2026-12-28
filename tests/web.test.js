@@ -43,13 +43,14 @@ async function adapter(sdk) {
 
 test('SDK mock keeps pause, duplicate events and ad interruption isolated', async () => {
   const calls = [];
-  let done;
+  let done, entered;
+  const ad = new Promise(resolve => { entered = resolve; });
   const api = await adapter({
     init: () => calls.push('init'),
     gameLoadingFinished: () => calls.push('loaded'),
-    gameplayStart: () => calls.push('start'),
+    gameplayStart: () => setTimeout(() => calls.push('start'), 0),
     gameplayStop: () => calls.push('stop'),
-    commercialBreak: () => new Promise(resolve => { calls.push('break'); done = resolve; })
+    commercialBreak: () => new Promise(resolve => { calls.push('break'); done = resolve; entered(); })
   });
   assert.deepEqual(calls, ['init','loaded']);
   api.active(true);
@@ -59,10 +60,12 @@ test('SDK mock keeps pause, duplicate events and ad interruption isolated', asyn
   const pending = api.resume();
   api.active(true);
   await api.resume();
+  await ad;
   assert.deepEqual(calls, ['init','loaded','start','stop','break']);
   done(false);
   await pending;
   api.active(true);
+  await new Promise(resolve => setTimeout(resolve, 10));
   assert.equal(calls.at(-1), 'start');
 });
 

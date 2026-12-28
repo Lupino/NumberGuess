@@ -4,6 +4,7 @@ const platform = (() => {
   let sdk;
   let playing = false;
   let busy = false;
+  let events = Promise.resolve();
 
   function deadline(promise, ms) {
     return new Promise((resolve, reject) => {
@@ -25,14 +26,19 @@ const platform = (() => {
   }), 6000).catch(() => null);
 
   function send(event, ...args) {
-    if (!sdk || busy) return;
+    if (!sdk) return;
     try { sdk[event](...args); } catch (_) { /* optional SDK features */ }
   }
 
   function active(value) {
     if (busy || playing === value) return;
     playing = value;
-    send(value ? 'gameplayStart' : 'gameplayStop');
+    // The SDK posts start asynchronously and stop synchronously. Give start
+    // its turn before a fast menu transition or game end can overtake it.
+    events = events.then(() => {
+      send(value ? 'gameplayStart' : 'gameplayStop');
+      if (value) return new Promise(resolve => setTimeout(resolve, 0));
+    });
   }
 
   async function resume() {
@@ -42,6 +48,7 @@ const platform = (() => {
     try {
       // A hung SDK must not leave the board locked. Retire it for this session
       // on timeout so no further events can reach an unresolved break.
+      await events;
       const ad = sdk.commercialBreak();
       await deadline(Promise.resolve(ad).catch(() => {}), 120000);
     } catch (_) {
