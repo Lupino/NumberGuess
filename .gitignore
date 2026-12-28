@@ -2,3 +2,5 @@ project.private.config.json
 node_modules/
 
 .codegraph/
+
+dist/

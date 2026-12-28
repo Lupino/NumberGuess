@@ -1,5 +1,11 @@
 {
   "name": "number-guess",
   "private": true,
-  "scripts": { "test": "node --test tests/*.test.js" }
+  "scripts": {
+    "test": "node --test tests/*.test.js",
+    "dev:web": "npm run build:web && python3 -m http.server 8080 --bind 127.0.0.1 --directory dist/web",
+    "build:web": "node scripts/build.js web",
+    "build:poki": "node scripts/build.js poki",
+    "package": "npm run build:web && npm run build:poki && node scripts/package.js"
+  }
 }
