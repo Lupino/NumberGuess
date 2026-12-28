@@ -105,3 +105,22 @@ test('legacy repeated rounds, isolated corruption, read failure and newer versio
     assert.equal(writes, 0);
   } finally { delete global.wx; }
 });
+
+test('shared scoring examples and restoration of a repeated draft', () => {
+  const core = require('../minigame/utils/game');
+  const Controller = require('../minigame/utils/controller');
+  const restore = require('../minigame/utils/restore');
+  for (const [guess, a, b] of [['0123',4,0], ['0214',1,2], ['3210',0,4], ['4567',0,0], ['0124',3,0]]) {
+    assert.deepEqual(core.score('0123', guess), { a, b });
+  }
+  const initial = core.newState();
+  initial.game.answer = '0123';
+  const { state } = core.applyGuess(initial, '0214');
+  state.game.draft = '0214';
+  const c = new Controller({ load: () => restore(state).state, save() {} }, () => {});
+  assert.equal(c.error, core.REPEATED);
+  c.submit();
+  assert.equal(c.game.guesses.length, 1);
+  c.erase();
+  assert.equal(c.error, '');
+});

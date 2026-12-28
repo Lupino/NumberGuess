@@ -6,7 +6,7 @@ class Controller {
     this.storage = storage;
     this.redraw = redraw;
     this.state = storage.load();
-    this.error = '';
+    this.error = this.repeated ? REPEATED : '';
     this.dialog = '';
     storage.save(this.state);
   }

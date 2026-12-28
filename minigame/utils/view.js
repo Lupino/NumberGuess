@@ -342,7 +342,7 @@ function render(ctx, viewport, c, logo) {
     const bw = (w - 8) / 3;
     const enabled = full && !c.repeated;
     button('⌫ 删除', x, ay, bw, action, value && (() => c.erase()), '#f0f4fd');
-    button('提交猜测   →', x + bw + 8, ay, bw * 2, action, enabled && (() => c.submit()),
+    button('提交猜测   →', x + bw + 8, ay, bw * 2, action, full && (() => c.submit()),
       enabled ? blue : '#e5ecf9', enabled ? white : '#7688aa', 14);
   }
 }
